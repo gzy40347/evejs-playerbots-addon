@@ -386,6 +386,7 @@ test("Highsec CONCORD guards in ThreatSighting, Gang, and BrainBridge + capital 
     hulls: () => ({ hullSize: (id) => (id === 100 ? 3 : 2) }),
     space: () => ({
       inSpaceActors: () => [[1, 30000142], [2, 30000142]],
+      getBotPresenceInfo: () => ({ inSpace: true }),
       getActorSpace: (b) => ({ entity: { itemID: b.characterID + 10, typeID: 100, position: { x: 0, y: 0, z: 0 }, mode: "STOP" } }),
     }),
   });

@@ -132,7 +132,8 @@ function available(bot, purpose = "") {
       job.kind === "fleet-duty" ||
       (job.kind === "upgrade" && !job.resumeCombat && !job.capital && job.stage !== "delivering")
     );
-    if (!(job.kind === "combat" && !job.defensiveTargetID) && !canPreemptForDefense) return false;
+    if (!(job.kind === "combat" && !job.defensiveTargetID &&
+        !ops.isEmergencyCombatRetreat(bot.characterID, job)) && !canPreemptForDefense) return false;
   }
   try { return ops.hasRoleShipFit(bot, bot.specialty === "piracy" ? "piracy" : "security", { allowPartialDrones: true }); } catch (_) { return false; }
 }

@@ -150,7 +150,13 @@ function scan(intruders, roster, now = Date.now()) {
     if (!bot) { try { bot = require("./playerBotRuntime").getBotByCharacterID(positive(id)); } catch (_) { bot = null; } }
     if (!bot || bot.status === "paused" || bot.autonomyPaused === true) continue;
     let attached = null;
-    try { attached = deps.space().getActorSpace(bot); } catch (_) { attached = null; }
+    try {
+      const space = deps.space();
+      // Cached undocked sessions include idle pilots. Check the live ship
+      // without reading a character record or recovering a detached actor.
+      if (!space.getBotPresenceInfo(bot, {}).inSpace) continue;
+      attached = space.getActorSpace(bot);
+    } catch (_) { attached = null; }
     if (!attached || !attached.entity || !attached.entity.position) continue;
     if (attached.entity.mode === "WARP") continue;
     local.push({ bot, entity: attached.entity, systemID: positive(systemID) });

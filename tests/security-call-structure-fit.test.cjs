@@ -32,7 +32,7 @@ test("a call brings the caller's corporation's security pilots in space, once a 
   d.corporations = () => ({ getCorporationRecord: () => ({ allianceID: 0 }) });
   d.policy = () => ({ isPirateNpc: (entity) => entity === rat });
   d.space = () => ({ getActorSpace: (bot) => (bot.docked ? null : { entity: {}, scene }), warp: (bot, id) => warped.push([bot.characterID, id]) });
-  d.operations = () => ({ setDefensiveCombatTarget() {} });
+  d.operations = () => ({ isEmergencyCombatRetreat: () => false, setDefensiveCombatTarget() {} });
   d.fightBack = () => ({ engage: (bot, id) => { engaged.push([bot.characterID, id]); return { engaged: true }; } });
   d.gangs = () => ({ defend: () => null });
   d.chat = () => ({ onMentioned: async () => "On my way." });

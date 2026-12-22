@@ -123,6 +123,11 @@ async function handleIncomingThreat(payload, dependencies = {}) {
       wake(bot.characterID);
       return { handled: true, action: "fight-back", attackerEntityID };
     }
+    // The attempted response itself may have requested withdrawal.
+    if (operation?.kind === "combat") operation = readOperation(bot.characterID);
+  }
+  if (operationRuntime.isEmergencyCombatRetreat?.(bot.characterID, operation)) {
+    return { handled: true, action: "combat-evacuating", attackerEntityID };
   }
   // Security and piracy pilots shoot back at rats too, whatever job they are
   // on (travelling, buying a ship, a mission), instead of only waking up or

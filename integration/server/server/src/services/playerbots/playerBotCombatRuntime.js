@@ -1036,13 +1036,41 @@ function listUnlootedSiteWrecks(scene, instanceID, operation) {
     .sort((left, right) => normalizeID(left.itemID) - normalizeID(right.itemID));
 }
 
+function activeWarpPoint(effect) {
+  return Number(effect.scrambleStrength) * Number(effect.exactRangeMultiplier ?? effect.rangeMultiplier) > 1e-6;
+}
+
+// A gunboat may only return fire on the actual source of a live point.
+// Another ship can keep the aggregate scramble positive after this one fades.
+function isActiveWarpTackler(scene, shipEntity, bot, operation, attacker) {
+  const effects = shipEntity.hostileModuleState?.incomingEffects;
+  const id = normalizeID(attacker?.itemID);
+  if (!(effects instanceof Map) || !id || scene.getEntityByID(id) !== attacker) return false;
+  for (const effect of effects.values()) {
+    if (Number(effect?.sourceBallID) !== id || !["warpScrambler", "warpDisruptor"].includes(effect.family)) continue;
+    if (activeWarpPoint(effect)) {
+      return eligibleDefensiveTarget(bot, attacker, scene, shipEntity, operation);
+    }
+  }
+  return false;
+}
+
 function findWarpTackler(scene, shipEntity, bot, operation) {
   const records = shipEntity && shipEntity.hostileModuleState &&
     shipEntity.hostileModuleState.incomingEffects instanceof Map
     ? [...shipEntity.hostileModuleState.incomingEffects.values()]
     : [];
   const sources = records
-    .filter((record) => record && (["scram", "disrupt"].includes(String(record.family || "").toLowerCase()) || Boolean(fitDoctrines()?.isTackle(bot, shipEntity, record))))
+    .filter((record) => {
+      if (!record) return false;
+      // During escape a drone-only ship needs to see native points even
+      // when the tactical weapons controller is disabled or has no guns.
+      if (operation.emergencyRetreat && operation.stage === "return" && ["warpScrambler", "warpDisruptor"].includes(record.family)) {
+        return activeWarpPoint(record);
+      }
+      return ["scram", "disrupt"].includes(String(record.family || "").toLowerCase()) ||
+        Boolean(fitDoctrines()?.isTackle(bot, shipEntity, record));
+    })
     .map((record) => scene.getEntityByID(Number(record.sourceBallID)))
     .filter((entity) => entity && (
       eligibleDefensiveTarget(bot,entity,scene,shipEntity,operation) ||
@@ -2812,6 +2840,7 @@ module.exports = {
   launchDrones,
   estimateEffectiveHitPoints,
   advanceCombat,
+  isActiveWarpTackler,
   assessDefensiveResponse,
   authorizeFleetAttackTarget,
   findNearestPirateBase,

@@ -115,13 +115,16 @@ function onPlayerMessage(details = {}) {
   let engaged = 0;
   let warped = 0;
   let speaker = null;
-  for (const bot of here) {
+  let dockedSpeaker = null;
+  respondersLoop: for (const bot of here) {
     if (responders >= MAX_RESPONDERS) break;
+    if (deps.operations().isEmergencyCombatRetreat(bot.characterID)) continue;
     let attached = null;
     try { attached = deps.space().getActorSpace(bot); } catch (_) { attached = null; }
-    if (!attached || !attached.entity || !attached.scene) continue; // docked: the gang below brings them
-    responders += 1;
-    speaker ||= bot;
+    if (!attached || !attached.entity || !attached.scene) {
+      dockedSpeaker ||= bot;
+      continue; // docked: the gang below brings them
+    }
     let fought = false;
     for (const hostile of hostiles.slice(0, 3)) {
       const targetID = positive(hostile.entity.itemID);
@@ -133,10 +136,15 @@ function onPlayerMessage(details = {}) {
       try { deps.operations().setDefensiveCombatTarget(positive(bot.characterID), targetID, "answering a call for security"); } catch (_) { /* not on a patrol */ }
       let result = null;
       try { result = deps.fightBack().engage(bot, targetID, { force: true }); } catch (_) { result = null; }
+      // A combat step can itself order evacuation. Neither fallback warp
+      // should override it or consume a responder slot.
+      if (result?.withdraw) continue respondersLoop;
       if (result && result.engaged) { fought = true; break; }
       // Not on its grid yet: warp to the fight.
       try { deps.space().warp(bot, targetID); fought = true; break; } catch (_) { /* next hostile */ }
     }
+    responders += 1;
+    speaker ||= bot;
     if (fought) { engaged += 1; continue; }
     if (ship) {
       try { deps.space().warp(bot, positive(ship.itemID)); warped += 1; } catch (_) { /* busy or in warp */ }
@@ -146,7 +154,7 @@ function onPlayerMessage(details = {}) {
   let gang = null;
   try { gang = deps.gangs().defend(corporationID, systemID, hostiles.find((row) => !row.npc) ? positive((hostiles.find((row) => !row.npc).entity.session || {}).characterID) : 0); } catch (_) { gang = null; }
   if (gang) stats.gangs += 1;
-  speaker ||= here[0] || null;
+  speaker ||= dockedSpeaker;
   if (speaker) {
     try {
       deps.chat().onMentioned(speaker, { authorCharacterID: playerID, message: String(details.message || ""), local: details.local || [] }).catch(() => {});

@@ -85,6 +85,9 @@ function applyPendingInterruption(characterID, intent) {
       wakeThreatenedBot(characterID, intent.reason || "combat-interruption");
       return true;
     }
+    // An older engage can outlive the step that decided to evacuate.
+    // Acknowledge it without starting another retreat or changing the route.
+    if (isEmergencyCombatRetreat(characterID, op)) return true;
     return setDefensiveCombatTarget(characterID, intent.attackerID, intent.reason) ||
       requestThreatRetreat(characterID, intent.attackerID, "defensive operation no longer available");
   }
@@ -1190,6 +1193,11 @@ function simulateLocalHopFromSpace(operation, bot, stationID, systemID, state, s
   if (!simulate) return null;
   try {
     const attached = getSpace().getActorSpace(bot);
+    // The quiet station jump skips acceptDocking and its Crimewatch gate.
+    if (operation.kind === "combat" && operation.stage === "return" && operation.emergencyRetreat &&
+        require("../security/crimewatchState").hasActiveWeaponTimer(
+          bot.characterID, attached.scene.getCurrentSimTimeMs(),
+        )) return null;
     if (attached && attached.scene && attached.entity &&
         require("./playerBotCombatRuntime").getControlledDrones(attached.scene, attached.entity.itemID).length > 0) return null;
   } catch (_) { return null; }
@@ -1335,7 +1343,20 @@ async function travelToStation(operation, bot, stationID, store = OPERATION_STOR
       ? await store.blockDurable(operation, "blocked", `Station ${stationID} is not in the local scene.`)
       : store.block(operation, "blocked", `Station ${stationID} is not in the local scene.`);
   }
-  if (distance > DOCK_WARP_RANGE_METERS) {
+  const wouldWarp = distance > DOCK_WARP_RANGE_METERS;
+  // Combat and mining have their own handlers even when reactivation left
+  // a generic threatRetreat on the record. Only their return stage evacuates.
+  const retreat = (operation.threatRetreat && operation.kind !== "combat" && operation.kind !== "mine") ||
+    (operation.stage === "return" && (
+      (operation.kind === "combat" && operation.emergencyRetreat) ||
+      (operation.kind === "mine" && operation.incomingThreat?.action === "retreat")
+    ));
+  const evacuation = retreat && space.retreatStationAction?.(bot, stationID, wouldWarp);
+  if (evacuation === "wait") {
+    if (pendingTackleClearSave) await pendingTackleClearSave;
+    return { delayMs: TRAVEL_DELAY_MS };
+  }
+  if (wouldWarp && evacuation !== "dock") {
     const result = space.warp(bot, stationID);
     if (!result.success && (operation.incomingThreat || operation.threatRetreat) && /WARP_SCRAMBLED/i.test(String(result.message))) {
       if (pendingTackleClearSave) await pendingTackleClearSave;
@@ -9485,7 +9506,7 @@ function preemptOperationForQrf(characterID, reason = "QRF mobilization") {
   if (!["combat", "fleet-duty", "upgrade", "relocate"].includes(kind)) {
     return { preempted: false };
   }
-  if (kind === "combat" && normalizePositiveInteger(current.defensiveTargetID)) {
+  if (kind === "combat" && (normalizePositiveInteger(current.defensiveTargetID) || isEmergencyCombatRetreat(id, current))) {
     return { preempted: false };
   }
   if (kind === "upgrade") {
@@ -10200,7 +10221,15 @@ function wakeThreatenedBot(characterID, reason) {
     require("../../utils/logger").warn(`[PlayerBots] Could not wake threat response char=${characterID} (${reason}): ${error.message}`));
 }
 
+// A retreat can still be waiting for its current execution owner to yield.
+// Only consult that pilot's mailbox, and only for a live combat job.
+function isEmergencyCombatRetreat(characterID, operation = peekOperation(characterID)) {
+  return operation?.kind === "combat" && ACTIVE_STATUSES.has(operation.status) &&
+    (Boolean(operation.emergencyRetreat) || interruptions.pending(characterID).pending?.kind === "retreat");
+}
+
 function setDefensiveCombatTarget(characterID, attackerEntityID, reason = "incoming aggression") {
+  if (!interruptions.isApplying(characterID) && isEmergencyCombatRetreat(characterID)) return false;
   if (queueInterruption(characterID, { kind: "engage", attackerID: attackerEntityID, reason })) return true;
   const operation = getOperation(characterID);
   const id = normalizePositiveInteger(attackerEntityID);
@@ -10266,12 +10295,27 @@ function requestThreatRetreat(characterID, attackerEntityID, reason = "the ship 
   if (!bot) return { success: false, message: "Threatened bot is no longer in the roster." };
   // An explorer in wormhole space has no station to run to: a stranded one
   // filaments out at its next step, one working a chain heads home through it.
-  const exploring = getOperation(id);
-  if (exploring && exploring.kind === "explore" && ACTIVE_STATUSES.has(exploring.status) &&
-      require("./playerBotExplorationRuntime").noteThreat(exploring, reason)) {
-    record(exploring, `Hostile in wormhole space (${reason}); ${exploring.stage === "stranded" ? "using a filament if one is aboard" : "heading home"}.`);
-    (typeof saveOperationAsyncFlush === "function" ? saveOperationAsyncFlush : saveOperation)(exploring);
-    return { success: true, queued: false, message: exploring.stage === "stranded" ? "Stranded explorer will filament out." : "Explorer heads home." };
+  const current = getOperation(id);
+  if (current && current.kind === "explore" && ACTIVE_STATUSES.has(current.status) &&
+      require("./playerBotExplorationRuntime").noteThreat(current, reason)) {
+    record(current, `Hostile in wormhole space (${reason}); ${current.stage === "stranded" ? "using a filament if one is aboard" : "heading home"}.`);
+    (typeof saveOperationAsyncFlush === "function" ? saveOperationAsyncFlush : saveOperation)(current);
+    return { success: true, queued: false, message: current.stage === "stranded" ? "Stranded explorer will filament out." : "Explorer heads home." };
+  }
+  // A duplicate must not cancel a running step or discard its destination.
+  // New threats and pending mailbox priorities still need normal arbitration.
+  const combatReason = `Incoming aggression from ${attackerEntityID || "an unknown attacker"}; ${reason}.`;
+  if (current?.status === "active" && !interruptions.hasPending(id)) {
+    const retreat = current.threatRetreat;
+    const sameThreat = retreat && current.kind !== "combat" && current.kind !== "mine" &&
+      Number(retreat.attackerEntityID) === Number(attackerEntityID) &&
+      retreat.reason === String(reason).slice(0, 200);
+    const sameCombatReturn = current.kind === "combat" && current.stage === "return" &&
+      current.emergencyRetreat && current.withdrawRequested && normalizePositiveInteger(current.homeStationID) &&
+      current.withdrawReason === combatReason.slice(0, 240);
+    if (sameThreat || sameCombatReturn) {
+      return { success: true, operation: current, message: `${bot.characterName} is already evacuating.` };
+    }
   }
   if (queueInterruption(id, { kind: "retreat", attackerID: attackerEntityID, reason })) {
     return { success: true, queued: interruptions.hasPending(id), message: "Emergency intent recorded; settling the current step before navigation handoff." };
@@ -10287,8 +10331,7 @@ function requestThreatRetreat(characterID, attackerEntityID, reason = "the ship 
       operation.marketStationID = safeStationID;
       operation.routeTaskID = null;
     }
-    require("./playerBotCombatRuntime").requestSafeRetreat(operation, bot,
-      `Incoming aggression from ${attackerEntityID || "an unknown attacker"}; ${reason}.`);
+    require("./playerBotCombatRuntime").requestSafeRetreat(operation, bot, combatReason);
     (typeof saveOperationAsyncFlush === "function" ? saveOperationAsyncFlush : saveOperation)(operation);
   } else if (operation && operation.kind === "mine" && ACTIVE_STATUSES.has(operation.status)) {
     return setMiningIncomingThreat(id, attackerEntityID, { action: "retreat", receivedAtMs: Date.now() });
@@ -11336,6 +11379,7 @@ module.exports = {
   },
   advanceOperation,
   drainInterruptions,
+  isEmergencyCombatRetreat,
   setDefensiveCombatTarget,
   setMiningIncomingThreat,
   appearAtWorkSite,

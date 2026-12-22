@@ -718,7 +718,10 @@ function fireWhenLocked(bot, attached, target) {
   lockFollowUps.add(key);
   const timer = setTimeout(() => {
     lockFollowUps.delete(key);
-    try { stepInner(bot, targetID, { force: true }); } catch (_) { /* the next step fires */ }
+    try {
+      // The ship may have started an emergency return while locking.
+      if (!deps.operations().isEmergencyCombatRetreat(bot.characterID)) stepInner(bot, targetID, { force: true });
+    } catch (_) { /* the next step fires */ }
   }, Math.max(600, Math.min(LOCK_FOLLOW_UP_MAX_MS, ms + 300)));
   if (timer.unref) timer.unref();
 }

@@ -126,14 +126,22 @@ function chooseTarget(bot, attached, operation) {
   return null;
 }
 
+// An undocked session can outlive its ship in the scene. Neither a new
+// sweep nor a tracked fight should recover it just to look for a target.
+function attachedPilot(bot) {
+  try {
+    const space = deps.space();
+    return space.getBotPresenceInfo(bot, {}).inSpace ? space.getActorSpace(bot) : null;
+  } catch (_) { return null; }
+}
+
 function engagePilot(bot, now) {
-  let attached;
-  try { attached = deps.space().getActorSpace(bot); } catch (_) { return false; }
+  const attached = attachedPilot(bot);
   if (!attached || !attached.scene || !attached.entity || !attached.session) return false;
   if (attached.entity.mode === "WARP" || attached.session._transitionState || !healthy(attached.entity)) return false;
   const operation = activeOperation(bot.characterID);
   // Only idle pilots and combat jobs; a combat job already defending keeps at it.
-  if (operation && (operation.kind !== "combat" || positive(operation.defensiveTargetID))) return false;
+  if (operation && (operation.kind !== "combat" || operation.emergencyRetreat || positive(operation.defensiveTargetID))) return false;
   // Already fighting (refreshFights keeps it going).
   const last = state.lastTarget.get(positive(bot.characterID));
   if (last && alive(attached.scene.getEntityByID(last.targetID))) return false;
@@ -164,17 +172,25 @@ function refreshFights(now) {
   for (const [characterID, last] of [...state.lastTarget]) {
     if (kept >= REFRESH_MAX) break;
     const bot = bots.getBotByCharacterID(characterID);
-    let attached = null;
-    try { attached = bot ? deps.space().getActorSpace(bot) : null; } catch (_) { attached = null; }
+    const attached = bot ? attachedPilot(bot) : null;
     const target = attached && attached.scene ? attached.scene.getEntityByID(last.targetID) : null;
     if (!bot || !attached || !attached.entity || !alive(target) || distance(attached.entity, target) > SIGHT_METERS * 1.5) {
       state.lastTarget.delete(characterID);
       continue;
     }
     const operation = activeOperation(characterID);
-    if (operation && operation.kind !== "combat") { state.lastTarget.delete(characterID); continue; }
+    if (operation && (operation.kind !== "combat" || operation.emergencyRetreat)) {
+      state.lastTarget.delete(characterID);
+      continue;
+    }
+    try {
+      const result = deps.fightBack().engage(bot, last.targetID);
+      if (result?.withdraw) {
+        state.lastTarget.delete(characterID);
+        continue;
+      }
+    } catch (_) { /* next beat */ }
     kept += 1;
-    try { deps.fightBack().engage(bot, last.targetID); } catch (_) { /* next beat */ }
   }
   return kept;
 }

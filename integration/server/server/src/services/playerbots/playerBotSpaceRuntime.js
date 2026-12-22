@@ -1320,13 +1320,37 @@ function reconcileActorConnections(options = {}) {
     };
   };
   const pending = [...desiredConnectedCharacterIDs];
+  // A blocked job can leave a ship fighting on a player's grid. Detaching
+  // it clears locks even if the next threat scan immediately restores it.
+  // Only inspect scenes with idle candidates, once per synchronous slice.
+  let observersByScene;
+  function onPlayerGrid(session) {
+    const scene = spaceRuntime.getSceneForSession(session);
+    const ship = scene && scene.getShipEntityForSession(session);
+    if (!ship || typeof scene.isOnSessionGrid !== "function") return false;
+    if (!observersByScene) observersByScene = new Map();
+    let observers = observersByScene.get(scene);
+    if (!observers) {
+      const capacity = spaceCapacityRuntimeRef || (spaceCapacityRuntimeRef = require("./playerBotCapacityRuntime"));
+      observers = [];
+      for (const other of scene.sessions.values()) {
+        if (capacity.isPlayerBotSession(other) || !other.socket || other._characterControlDisconnected ||
+            !other._space || !sessionRegistry.isRegisteredSession(other) ||
+            spaceRuntime.getSceneForSession(other) !== scene || !scene.getShipEntityForSession(other)) continue;
+        observers.push(other);
+      }
+      observersByScene.set(scene, observers);
+    }
+    return observers.some((player) => scene.isOnSessionGrid(player, ship));
+  }
   if (options.gradual === true) {
     return (async () => {
       let index = 0;
       while (index < pending.length && started) {
+        observersByScene = null;
         const sliceEndsAt = Date.now() + STARTUP_CONNECT_SLICE_MS;
         do {
-          attached += connectDesiredActor(pending[index], botsByID, activeWork);
+          attached += connectDesiredActor(pending[index], botsByID, activeWork, onPlayerGrid);
           index += 1;
         } while (index < pending.length && Date.now() < sliceEndsAt);
         await new Promise((resolve) => setImmediate(resolve));
@@ -1335,13 +1359,13 @@ function reconcileActorConnections(options = {}) {
     })();
   }
   for (const characterID of pending) {
-    attached += connectDesiredActor(characterID, botsByID, activeWork);
+    attached += connectDesiredActor(characterID, botsByID, activeWork, onPlayerGrid);
   }
   return finish();
 }
 
 // Connects one selected bot; returns 1 when it newly put the bot in space.
-function connectDesiredActor(characterID, botsByID, activeWork) {
+function connectDesiredActor(characterID, botsByID, activeWork, onPlayerGrid) {
   const bot = botsByID.get(characterID);
   if (!bot) return 0;
   try {
@@ -1353,7 +1377,7 @@ function connectDesiredActor(characterID, botsByID, activeWork) {
       ensureActorInSpace(bot);
       return alreadyAttached ? 0 : 1;
     }
-    if (session._space && !activeWork.has(characterID)) {
+    if (session._space && !activeWork.has(characterID) && !onPlayerGrid(session)) {
       detachBotActorFromSpace(characterID, "idle");
     }
   } catch (error) {
@@ -2127,6 +2151,39 @@ function jumpAnsiblex(bot, attached, bridge, route, currentSystemID, destination
   } catch (error) {
     return refuse(describeError(error));
   }
+}
+
+function retreatStationAction(bot, targetID, wouldWarp) {
+  const session = actorSessions.get(normalizePositiveID(bot.characterID));
+  const scene = session?._space && spaceRuntime.getSceneForSession(session);
+  const entity = scene && scene.getShipEntityForSession(session);
+  if (!entity) return "wait";
+  if (entity.pendingDock || scene.hasQueuedMovementChange?.(entity)) return "wait";
+  const target = scene.getEntityByID(normalizePositiveID(targetID));
+  if (!target || !["station", "structure"].includes(target.kind)) return null;
+  const { canShipDockAtStation } = require("../../space/runtime/stationDockingGeometry");
+  if (canShipDockAtStation(entity, target)) {
+    // The same timer and clock as acceptDocking. A generic docking
+    // refusal may also mean denied access, so never retry based on text.
+    return require("../security/crimewatchState").hasActiveWeaponTimer(
+      session.characterID, scene.getCurrentSimTimeMs(),
+    ) ? "wait" : "dock";
+  }
+  if (Number(entity.dockingTargetID) === Number(targetID)) return "wait";
+  if (!wouldWarp) return "dock";
+  // CmdWarpToStuff requests zero range. EveJS tests the unjittered
+  // path to the stop point, not the surface distance or the center.
+  const movement = require("../../space/runtime/destinyMovementEngine");
+  const point = movement.getStationWarpTargetPosition(target, {
+    shipTypeID: entity.typeID, selectionKey: entity.itemID,
+  });
+  const stop = movement.getWarpStopDistanceForTarget(entity, target, 0);
+  const path = Math.abs(vectorDistance(entity.position, point) - stop);
+  if (path < MIN_WARP_DISTANCE_METERS &&
+      resolveInterdictionNavigation(scene, entity, target).action === "clear") {
+    return "dock"; // CmdDock starts the server's docking approach.
+  }
+  return "warp";
 }
 
 function getSpaceState(bot) {
@@ -3088,6 +3145,7 @@ module.exports = {
   start,
   previewSystemRoute,
   resolveInterdictionNavigation,
+  retreatStationAction,
   undock,
   warp,
   warpToPoint,

@@ -541,6 +541,7 @@ test("playerBotFightBackRuntime uses inSpaceActors fast path and peekOperation i
       peekOpCalls += 1;
       return { kind: "mine", status: "active" };
     },
+    isEmergencyCombatRetreat: () => false,
     getOperation: () => {
       throw new Error("scanIntruders should use peekOperation instead of cloning getOperation");
     },

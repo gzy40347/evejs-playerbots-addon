@@ -16,6 +16,7 @@ function world({ visible, operation = null, home = true, lawful = () => false })
   const deps = proactive._testing.deps;
   deps.space = () => ({
     inSpaceActors: () => new Map([[9, 30000001]]),
+    getBotPresenceInfo: () => ({ inSpace: true }),
     getActorSpace: () => ({ scene: { systemID: 30000001, getVisibleEntitiesForSession: () => [me, ...visible], getEntityByID: (id) => visible.find((e) => e.itemID === id) }, session: {}, entity: me }),
   });
   deps.bots = () => ({ getBotByCharacterID: () => ({ characterID: 9, corporationID: 7, specialty: "security" }) });

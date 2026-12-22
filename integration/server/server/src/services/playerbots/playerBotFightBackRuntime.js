@@ -246,6 +246,13 @@ function armament(bot, attached) {
 function engage(bot, targetEntityID, options = {}) {
   const targetID = positive(targetEntityID);
   if (!enabled() || !bot || !targetID) return { engaged: false, reason: "disabled-or-no-target" };
+  if (deps.operations().isEmergencyCombatRetreat(bot.characterID)) {
+    return { engaged: false, reason: "emergency-retreat", withdraw: true };
+  }
+  return engageTarget(bot, targetID, options);
+}
+
+function engageTarget(bot, targetID, options = {}) {
   const key = `${bot.characterID}:${targetID}`;
   if (!options.force && Date.now() - Number(lastEngage.get(key) || 0) < ENGAGE_REFRESH_MS) return { engaged: true, refreshed: false };
   let attached;
@@ -260,6 +267,10 @@ function engage(bot, targetEntityID, options = {}) {
   const session = attached.session;
   try {
     const result = require("./playerBotCombatStepRuntime").step(bot, targetID, { force: true });
+    if (result?.withdraw) {
+      lastEngage.delete(key);
+      return { engaged: false, reason: result.withdraw, withdraw: true };
+    }
     if (result && result.handled) {
       return { engaged: true, role: result.role, drones: result.drones || 0, weapons: result.fired || 0, fighters: result.fighters || 0, orbitMeters: result.orbit };
     }
@@ -347,6 +358,25 @@ function respond(bot, attacker, scene, operation) {
   let attached;
   try { attached = deps.space().getActorSpace(bot); } catch (_) { return false; }
   if (!attached || !attached.entity || !healthy(attached.entity)) return false;
+  if (operation?.kind === "combat" && operation.emergencyRetreat && ["active", "holding"].includes(operation.status)) {
+    // A gunboat can still shoot its own legal tackler. The return step owns
+    // navigation and drone orders; never run the pursuit or fallback here.
+    const state = deps.space().getSpaceState(bot);
+    if (attached.scene !== scene || state.busy || !(Number(state.warpScrambleStatus) > 0)) return false;
+    if (!deps.combat().isActiveWarpTackler(scene, attached.entity, bot, operation, attacker)) return false;
+    const id = positive(attacker.itemID);
+    const distance = state.distanceTo(id);
+    if (!Number.isFinite(distance) || distance > 150_000) return false;
+    // Tactical split fire can redirect drones. Leave those ships to return.
+    const kit = armament(bot, attached);
+    if (!kit.weapons || deps.combat().getControlledDrones(scene, attached.entity.itemID).length) return false;
+    if (!attached.entity.lockedTargets?.has(id)) {
+      const lock = deps.space().lockTarget(bot, id);
+      if (!lock?.success || lock.data?.pending) return false;
+    }
+    deps.fleet()._combatKit.fireWeapons(bot, attached, id);
+    return false;
+  }
   const result = engage(bot, positive(attacker.itemID), { force: true });
   return result.engaged === true;
 }
@@ -446,6 +476,7 @@ function scanIntruders(now = Date.now()) {
     const here = bySystem.get(positive(presence.solarSystemID));
     if (!here) continue;
     const corporationID = positive(bot.corporationID);
+    let activeOp;
     for (const intruder of here) {
       const owner = intruder.ownerCorporations.has(corporationID) || intruder.huntingCorporations.has(corporationID);
       let hostile = false;
@@ -458,12 +489,18 @@ function scanIntruders(now = Date.now()) {
       // Only fighting pilots go hunting: security and piracy (miners leave
       // pilots alone and warp off).
       if (!["security", "piracy"].includes(bot.specialty)) continue;
-      const result = engage(bot, intruder.shipID);
+      if (!intruder.shipID) continue;
+      // One point lookup per eligible pilot, even with many intruders.
+      if (activeOp === undefined) {
+        activeOp = peekBotOperation(bot.characterID) || null;
+        if (deps.operations().isEmergencyCombatRetreat(bot.characterID, activeOp)) break;
+      }
+      const result = engageTarget(bot, intruder.shipID);
+      if (result.withdraw) break;
       if (!result.engaged) continue;
       intruder.hunters += 1;
       engaged += 1;
       try {
-        const activeOp = peekBotOperation(bot.characterID);
         if (activeOp && activeOp.kind === "combat" && ["active", "holding"].includes(activeOp.status)) {
           deps.operations().setDefensiveCombatTarget(bot.characterID, intruder.shipID, owner ? "intruder in claimed space" : "hostile pilot");
         }
@@ -554,6 +591,7 @@ function dispatchHunters(members, intruder) {
     if (sent >= MAX_HUNT_DISPATCH) break;
     if (!["security", "piracy"].includes(bot.specialty) || bot.status === "paused" || bot.autonomyPaused === true) continue;
     const job = peekBotOperation(bot.characterID);
+    if (deps.operations().isEmergencyCombatRetreat(bot.characterID, job)) continue;
     if (job && job.kind === "hunt" && ["active", "holding"].includes(job.status)) { sent += 1; continue; }
     if (job && ["active", "holding"].includes(job.status) && !(job.kind === "combat" && !job.siteInstanceID)) continue;
     const presence = deps.space().getBotPresenceInfo(bot);
