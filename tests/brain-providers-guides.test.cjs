@@ -74,6 +74,27 @@ test("providers: Ollama, OpenAI-compatible and Claude requests have their own sh
   assert.equal(providers.parseJSON("no json here"), null);
 });
 
+test("providers: Luna parameters apply only to OpenAI's own endpoint", async (t) => {
+  const fake = fakeFetch(() => ({ choices: [{ message: { content: "o7" } }] }));
+  t.mock.method(global, "fetch", fake.fetch);
+  const target = { provider: "openai" };
+  const options = { model: "gpt-6-luna", prompt: "o7", maxTokens: 4, temperature: 0.3 };
+  const tool = { name: "status", description: "Read status", parameters: { type: "object" } };
+  await providers.generate(target, options);
+  await providers.chatWithTools({ ...target, url: "https://api.openai.com/v1/" }, { ...options, maxTokens: 96, tools: [tool] });
+  await providers.generate({ ...target, url: "http://vllm:8000/v1" }, options);
+  await providers.generate(target, { ...options, model: "other" });
+
+  const messages = [{ role: "user", content: "o7" }];
+  const luna = { model: options.model, messages, temperature: 0.3, reasoning_effort: "none" };
+  assert.deepEqual(fake.calls.map((call) => call.body), [
+    { ...luna, max_completion_tokens: 4 },
+    { ...luna, max_completion_tokens: 96, tools: [{ type: "function", function: tool }] },
+    { model: options.model, messages, temperature: 0.3, max_tokens: 4 },
+    { model: "other", messages, temperature: 0.3, max_tokens: 4 },
+  ]);
+});
+
 test("settings: the provider is chosen on the dashboard; the Claude API gets its fastest model; keys stay masked", () => {
   const { brain } = loadBrain({ BRAIN_PROVIDER: "anthropic", BRAIN_API_KEY: "ant-secret" });
   const settings = brain.settings;

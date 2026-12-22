@@ -105,6 +105,14 @@ async function ollamaRequest(target, path, body, timeoutMs) {
   }
 }
 
+function chatCompletionParams(target, model, maxTokens, temperature) {
+  // Luna needs reasoning off for tools and to keep short replies within budget.
+  if (target.provider === "openai" && model === "gpt-6-luna" && baseUrl(target) === DEFAULT_URLS.openai) {
+    return { max_completion_tokens: maxTokens, reasoning_effort: "none", temperature };
+  }
+  return { max_tokens: maxTokens, temperature };
+}
+
 // One completion. options: { system, prompt, model, maxTokens, temperature,
 // json, timeoutMs, keepAlive }. Returns the text.
 async function generate(target, options) {
@@ -117,8 +125,7 @@ async function generate(target, options) {
     const result = await request(target, "/chat/completions", {
       model: options.model,
       messages: [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: prompt }],
-      max_tokens: maxTokens,
-      temperature,
+      ...chatCompletionParams(target, options.model, maxTokens, temperature),
     }, options.timeoutMs);
     const choice = result && Array.isArray(result.choices) ? result.choices[0] : null;
     return choice && choice.message && choice.message.content ? String(choice.message.content) : "";
@@ -214,7 +221,9 @@ async function chatWithTools(target, options) {
   const openaiTools = tools.map((tool) => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters } }));
   if (provider === "openai" || provider === "nvidia" || provider === "openrouter") {
     const result = await request(target, "/chat/completions", {
-      model: options.model, messages, max_tokens: maxTokens, temperature, ...(openaiTools.length ? { tools: openaiTools } : {}),
+      model: options.model, messages,
+      ...chatCompletionParams(target, options.model, maxTokens, temperature),
+      ...(openaiTools.length ? { tools: openaiTools } : {}),
     }, options.timeoutMs);
     const message = (result && Array.isArray(result.choices) && result.choices[0] && result.choices[0].message) || {};
     return {
