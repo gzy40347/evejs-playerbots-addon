@@ -22,7 +22,7 @@
 
 ---
 
-<h1 align="center"><b>📢 ANNOUNCEMENT: WE ARE TAKING OVER EVEJS</b></h1>
+<h1 align="center"><b>📢 ANNOUNCEMENT: WE ARE DEVELOPING OUR OWN EVEJS VERSION</b></h1>
 
 <h2 align="center"><b>We are picking up from EveJS 261223.2 with a new multithreaded Performance version, continuing as <i>EVE Offline Emulator</i>.</b></h2>
 
