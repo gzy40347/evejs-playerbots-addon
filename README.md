@@ -891,8 +891,8 @@ A good report has:
 
 ## Credits
 
-Built for the original EveJS server and its game services. EveJS news and
-community support: the [official EveJS Discord](https://discord.gg/qrdfam8Mz).
+Built for the eve.offline and its game services. News and
+community support: the [EVE.offline Discord](https://discord.gg/3bEnCw5dDv).
 
 The bundled fittings come from the EveJS Discord post "[EveJS v12.3.1] 400+
 Saved Fittings", attributed by the maintainer to John Elysian (exact display
