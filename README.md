@@ -22,13 +22,13 @@
 
 ---
 
-<h1 align="center"><b>📢 ANNOUNCEMENT: WE ARE DEVELOPING OUR OWN EVEJS VERSION</b></h1>
+<h1 align="center">📢 EVE.offline is coming</h1>
 
-<h2 align="center"><b>We are picking up from EveJS 261223.2 with a new multithreaded Performance version, continuing as <i>EVE Offline Emulator</i>.</b></h2>
+**EVE.offline** is a new fork of EveJS. It continues John's work and makes **Playerbots part of the base server** instead of a separate add-on.
 
-<h2 align="center"><b>The community lives here: (Link coming soon)</b></h2>
+It isn't released yet. Development is ongoing, and the first release is coming Soon™.
 
-<h3 align="center"><b>More news soon. Stay tuned.</b></h3>
+**[Join the EVE.offline Discord](https://discord.gg/3bEnCw5dDv)** for announcements and releases.
 
 ---
 
