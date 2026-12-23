@@ -20,6 +20,18 @@
   <a href="#reporting-problems">Report a problem</a>
 </p>
 
+---
+
+<h1 align="center"><b>📢 ANNOUNCEMENT: WE ARE TAKING OVER EVEJS</b></h1>
+
+<h2 align="center"><b>We are picking up from EveJS 261223.2 with a new multithreaded Performance version, continuing as <i>EVE Offline Emulator</i>.</b></h2>
+
+<h2 align="center"><b>The community lives here: (Link coming soon)</b></h2>
+
+<h3 align="center"><b>More news soon. Stay tuned.</b></h3>
+
+---
+
 **Playerbots fills your EveJS server with real characters who play the game on
 their own.** They live in their own corporations, mine, build, trade, run
 planetary colonies, patrol, fight wars, claim space and talk in Local, and they
